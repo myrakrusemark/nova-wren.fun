@@ -51,6 +51,16 @@ const projects = [
     event: "game-pancake-factory",
     color: "#f08a3c",
     bgGradient: "linear-gradient(135deg, #f6b26b 0%, #e2683c 100%)"
+  },
+  {
+    id: 6,
+    title: "The Escape",
+    cover: "/escape/cover.jpg",
+    description: "PixelTom is trapped inside a really bad horror game! Sneak, hide and find the keys to help him escape.",
+    url: "/escape/index.html",
+    event: "game-the-escape",
+    color: "#7a1830",
+    bgGradient: "linear-gradient(135deg, #2a1a40 0%, #7a1830 100%)"
   }
 ]
 
@@ -88,11 +98,15 @@ function ProjectCard({ project }) {
 
   return (
     <div
-      className={`project-card ${!project.url ? 'coming-soon' : ''}`}
+      className={`project-card ${!project.url ? 'coming-soon' : ''} ${project.cover ? 'has-cover' : ''}`}
       style={{ '--card-gradient': project.bgGradient, '--card-color': project.color }}
       onClick={handleClick}
     >
-      <div className="card-emoji">{project.emoji}</div>
+      {project.cover ? (
+        <img className="card-cover" src={project.cover} alt={`${project.title} cover`} />
+      ) : (
+        <div className="card-emoji">{project.emoji}</div>
+      )}
       <h2 className="card-title">{project.title}</h2>
       <p className="card-description">{project.description}</p>
       {project.url && (

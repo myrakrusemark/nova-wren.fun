@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>The Escape</title>
+<meta name="claude:search" content="The Escape is a 2D side-scrolling stealth horror game. A picture intro with heavy TV static tells how a reviewer called PixelTom got trapped inside a badly made horror game, then you sneak through three glitchy hallway levels, search drawers for keys, hide in closets from the developer, and reach the exit. Dark purple pixel-art look with scanlines and glitches.">
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+html,body{height:100%;margin:0;background:#07050a;color:#e8e0f0;font-family:'VT323',monospace;overflow:hidden;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none}
+#wrap{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center}
+canvas{display:block;width:min(100vw,calc((100dvh - 150px)*16/9));aspect-ratio:16/9;image-rendering:pixelated;background:#000}
+#pad{display:flex;justify-content:space-between;width:min(100vw,720px);box-sizing:border-box;padding:14px 16px}
+#pad div{display:flex;gap:12px}
+#pad button{width:76px;height:76px;border-radius:14px;border:2px solid #5a2a4a;background:#1c1024;color:#e8e0f0;
+  font:26px 'VT323',monospace;touch-action:none}
+#pad button.on{background:#7a1830;border-color:#ff5a6e}
+#pad.off{visibility:hidden}
+@media (orientation:landscape) and (max-height:520px){
+  canvas{width:min(100vw,calc(100dvh*16/9))}
+  #pad{position:fixed;left:0;right:0;bottom:4px;width:auto;opacity:.55}
+  #pad button{width:64px;height:64px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv" width="640" height="360"></canvas>
+  <div id="pad" class="off">
+    <div><button data-k="left" aria-label="Move left">◀</button><button data-k="right" aria-label="Move right">▶</button></div>
+    <div><button data-k="run">RUN</button><button data-k="act">ACT</button></div>
+  </div>
+</div>
+<audio id="introSnd" src="intro.mp3" loop preload="auto"></audio>
+
+<script>
+'use strict';
+/* ============================================================
+   THE ESCAPE
+   World units: 320 x 180 (drawn at 2x onto a 640x360 canvas).
+   ============================================================ */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const pad = document.getElementById('pad'), introSnd = document.getElementById('introSnd');
+const VW = 320, VH = 180, FLOOR = 150;
+const FONT = "'VT323',monospace";
+
+/* ---------- intro slides (the player's own pictures) ---------- */
+const SLIDES = [
+  ['s1.jpg', 'Someone published a horror game. It was called THE ESCAPE.'],
+  ['s2.jpg', 'Someone published a horror game. It was really bad. PixelTom said so.'],
+  ['s3.jpg', 'The developer read the review. He did not take it well.'],
+  ['s4.jpg', "That night, PixelTom's laptop started to glitch."],
+  ['s5.jpg', 'Then someone was standing in the doorway.'],
+  ['s6.jpg', 'PixelTom was gone. His mind was uploaded... into the game.'],
+  ['s7.jpg', "Now he's trapped inside. Help him escape."]
+];
+const imgs = SLIDES.map(s => { const i = new Image(); i.src = s[0]; return i; });
+
+/* ---------- levels ---------- */
+const LEVELS = [
+  { name: 'LEVEL 1', sub: 'hallway_final_v2.map', width: 900, dark: false, need: 1, start: 40,
+    enemy: { x: 720, a: 400, b: 850, speed: 30, chase: 70 },
+    objs: [
+      { t: 'note', x: 70,  text: 'Use the arrows to move. ACT searches, hides and opens.' },
+      { t: 'closet', x: 200 },
+      { t: 'note', x: 290, text: 'He hears you when you RUN. Hide in a closet before he sees you.' },
+      { t: 'drawer', x: 340 },
+      { t: 'closet', x: 520 },
+      { t: 'drawer', x: 630, key: true },
+      { t: 'closet', x: 760 },
+      { t: 'exit', x: 870 }
+    ] },
+  { name: 'LEVEL 2', sub: 'ERROR: texture not found', width: 1400, dark: true, need: 2, start: 40,
+    enemy: { x: 900, a: 300, b: 1320, speed: 36, chase: 76 },
+    objs: [
+      { t: 'note', x: 80, text: 'He forgot to finish this level. Flickering walls can be walked through. Press ACT.' },
+      { t: 'closet', x: 150 },
+      { t: 'drawer', x: 250, key: true },
+      { t: 'closet', x: 450 },
+      { t: 'drawer', x: 560 },
+      { t: 'clip', x: 640, to: 1010 },
+      { t: 'gate', x: 700 },
+      { t: 'closet', x: 820 },
+      { t: 'drawer', x: 900 },
+      { t: 'corrupt', x: 940, w: 44, period: 3.2, phase: 0 },
+      { t: 'clip', x: 1010, to: 640 },
+      { t: 'note', x: 1080, text: 'Red static on the floor deletes you. Wait for it to stop.' },
+      { t: 'drawer', x: 1150, key: true },
+      { t: 'closet', x: 1250 },
+      { t: 'exit', x: 1370 }
+    ] },
+  { name: 'LEVEL 3', sub: 'source_code/', width: 1800, dark: true, need: 3, start: 40, code: true,
+    enemy: { x: 1100, a: 220, b: 1720, speed: 42, chase: 82 },
+    objs: [
+      { t: 'note', x: 80, text: 'This is where he wrote it. Find 3 pieces of code and run UNINSTALL.EXE.' },
+      { t: 'closet', x: 180 },
+      { t: 'drawer', x: 300, key: true },
+      { t: 'corrupt', x: 420, w: 50, period: 3, phase: 0 },
+      { t: 'drawer', x: 560 },
+      { t: 'closet', x: 620 },
+      { t: 'clip', x: 700, to: 1250 },
+      { t: 'drawer', x: 880, key: true },
+      { t: 'closet', x: 960 },
+      { t: 'corrupt', x: 1010, w: 56, period: 2.6, phase: 1.2 },
+      { t: 'drawer', x: 1200 },
+      { t: 'clip', x: 1250, to: 700 },
+      { t: 'closet', x: 1300 },
+      { t: 'corrupt', x: 1350, w: 46, period: 2.8, phase: 0.6 },
+      { t: 'drawer', x: 1500, key: true },
+      { t: 'closet', x: 1640 },
+      { t: 'exit', x: 1770 }
+    ] }
+];
+
+const ENDING = [
+  'UNINSTALL.EXE finished. The hallway fell apart into pixels.',
+  'PixelTom could not go back. But he was out of the game...',
+  "...and inside the developer's computer.",
+  'The review was updated.'
+];
+
+/* ---------- state ---------- */
+const G = { mode: 'menu', flash: -1, flashT: 0, t: 0, level: 0, slide: 0, slideT: 0, introT: 0, burst: 0, cardT: 0, endI: 0, endT: 0, glitchT: 2, glitch: 0, msg: '', msgT: 0 };
+let L = null, P = null, E = null;
+const keys = { left: false, right: false, run: false, act: false };
+let actPressed = false;
+
+/* ---------- sound (all synthesized except the intro clip) ---------- */
+let AC = null, noiseBuf = null, staticGain = null, OUT = null;
+const SET = { sound: true, staticHigh: true };
+try { Object.assign(SET, JSON.parse(localStorage.getItem('escape-settings') || '{}')); } catch (e) {}
+function saveSet() { try { localStorage.setItem('escape-settings', JSON.stringify(SET)); } catch (e) {} applySet(); }
+function applySet() { if (OUT) OUT.gain.value = SET.sound ? 1 : 0; introSnd.muted = !SET.sound; }
+function initAudio() {
+  if (AC) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    OUT = AC.createGain(); OUT.connect(AC.destination); applySet();
+    noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = AC.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    staticGain = AC.createGain(); staticGain.gain.value = 0;
+    src.connect(staticGain).connect(OUT); src.start();
+  } catch (e) { AC = null; }
+}
+function setStatic(v) { if (staticGain) staticGain.gain.setTargetAtTime(v, AC.currentTime, 0.05); }
+function tone(freq, dur, type, vol, slide) {
+  if (!AC) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || 'square'; o.frequency.value = freq;
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, AC.currentTime + dur);
+  g.gain.value = vol || 0.08; g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + dur);
+  o.connect(g).connect(OUT); o.start(); o.stop(AC.currentTime + dur);
+}
+function thud(vol) {
+  if (!AC) return;
+  const s = AC.createBufferSource(), g = AC.createGain(), f = AC.createBiquadFilter();
+  s.buffer = noiseBuf; f.type = 'lowpass'; f.frequency.value = 300;
+  g.gain.value = vol; g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + 0.08);
+  s.connect(f).connect(g).connect(OUT); s.start(0, Math.random() * 0.5, 0.09);
+}
+
+/* ---------- static overlay ---------- */
+const noiseCv = [];
+for (let n = 0; n < 5; n++) {
+  const c = document.createElement('canvas'); c.width = 160; c.height = 90;
+  const x = c.getContext('2d'), id = x.createImageData(160, 90);
+  for (let i = 0; i < id.data.length; i += 4) { const v = Math.random() * 255 | 0; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; }
+  x.putImageData(id, 0, 0); noiseCv.push(c);
+}
+function drawStatic(alpha) {
+  if (!SET.staticHigh) alpha *= 0.35;
+  if (alpha <= 0) return;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = Math.min(1, alpha); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(noiseCv[Math.random() * noiseCv.length | 0], 0, 0, 640, 360);
+  ctx.restore();
+}
+function scanlines() {
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = 'rgba(0,0,0,.22)';
+  for (let y = 0; y < 360; y += 4) ctx.fillRect(0, y, 640, 1);
+  ctx.restore();
+}
+function glitchBars(n) {
+  if (!SET.staticHigh) return;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const y = Math.random() * 340 | 0, h = 4 + Math.random() * 14 | 0, dx = (Math.random() * 60 - 30) | 0;
+    ctx.drawImage(cv, 0, y, 640, h, dx, y, 640, h);
+    if (Math.random() < 0.4) { ctx.fillStyle = Math.random() < 0.5 ? 'rgba(255,0,200,.25)' : 'rgba(0,255,160,.2)'; ctx.fillRect(Math.random() * 500, y, 140, 3); }
+  }
+  ctx.restore();
+}
+
+/* ---------- text helpers (world units) ---------- */
+function text(s, x, y, size, color, align) {
+  ctx.font = size + 'px ' + FONT; ctx.fillStyle = color || '#fff'; ctx.textAlign = align || 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(s, x, y);
+}
+function wrapText(s, x, y, maxW, size, color, lineH) {
+  ctx.font = size + 'px ' + FONT; ctx.fillStyle = color; ctx.textAlign = 'center';
+  const words = s.split(' '); let line = '', lines = [];
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  lines.push(line);
+  lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineH));
+  return lines.length;
+}
+
+/* ============================================================
+   LEVEL SETUP
+   ============================================================ */
+function loadLevel(n) {
+  G.level = n;
+  const src = LEVELS[n];
+  L = { ...src, objs: src.objs.map(o => ({ ...o })), keys: 0, gateOpen: false, alarm: false };
+  P = { x: src.start, face: 1, hidden: null, walkT: 0, stepT: 0, search: null, searchT: 0, moving: false, running: false };
+  E = { x: src.enemy.x, face: -1, state: 'patrol', dir: -1, wait: 0, tx: 0, lost: 0, sawHide: false, walkT: 0, lastKnown: 0 };
+  G.msg = ''; G.msgT = 0;
+  G.mode = 'card'; G.cardT = 0;
+  pad.classList.add('off');
+}
+function say(m, t) { G.msg = m; G.msgT = t || 2.5; }
+
+/* ============================================================
+   UPDATE
+   ============================================================ */
+function nearObj() {
+  let best = null, bd = 18;
+  for (const o of L.objs) {
+    if (o.t === 'note' || o.t === 'corrupt') continue;
+    if (o.t === 'drawer' && o.done) continue;
+    if (o.t === 'gate' && L.gateOpen) continue;
+    const d = Math.abs(o.x - P.x);
+    if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
+function actLabel(o) {
+  if (!o) return '';
+  if (o.t === 'closet') return 'HIDE';
+  if (o.t === 'drawer') return 'SEARCH';
+  if (o.t === 'clip') return 'CLIP THROUGH';
+  if (o.t === 'gate') return L.keys > 0 ? 'UNLOCK' : 'LOCKED';
+  if (o.t === 'exit') return L.keys >= L.need ? (L.code ? 'RUN UNINSTALL.EXE' : 'OPEN') : 'LOCKED ' + L.keys + '/' + L.need;
+  return '';
+}
+function enemySees() {
+  if (P.hidden) return false;
+  const dx = P.x - E.x, ad = Math.abs(dx);
+  const range = L.dark ? 85 : 115;
+  if (ad < 22) return true;
+  return ad < range && Math.sign(dx) === E.face;
+}
+function caught(why) {
+  G.mode = 'caught'; G.t = 0; G.why = why || 'HE FOUND YOU';
+  pad.classList.add('off'); setStatic(0.25);
+  tone(90, 0.9, 'sawtooth', 0.18, 40);
+}
+
+function updatePlay(dt) {
+  const es = LEVELS[G.level].enemy;
+
+  /* --- player --- */
+  if (P.hidden) {
+    if (actPressed) { P.hidden = null; tone(180, 0.08, 'square', 0.05); }
+  } else {
+    let mv = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    if (P.search) {
+      if (mv !== 0) { P.search = null; }
+      else {
+        P.searchT += dt;
+        if (P.searchT >= 1.1) {
+          const o = P.search; o.done = true; P.search = null;
+          if (o.key) {
+            L.keys++; tone(660, 0.1, 'square', 0.08); setTimeout(() => tone(990, 0.18, 'square', 0.08), 90);
+            say(L.code ? 'CODE FRAGMENT ' + L.keys + '/' + L.need : 'KEY ' + L.keys + '/' + L.need);
+            if (L.code && L.keys >= L.need) { L.alarm = true; say('HE KNOWS. RUN TO UNINSTALL.EXE', 3.5); E.state = 'chase'; E.lost = 0; tone(140, 0.8, 'sawtooth', 0.12, 60); }
+          } else { say('EMPTY'); tone(160, 0.12, 'square', 0.05); }
+        }
+      }
+    }
+    P.moving = mv !== 0 && !P.search; P.running = P.moving && keys.run;
+    if (P.moving) {
+      P.face = mv;
+      let nx = P.x + mv * (P.running ? 88 : 46) * dt;
+      for (const o of L.objs) if (o.t === 'gate' && !L.gateOpen) {
+        if (P.x <= o.x - 8 && nx > o.x - 8) nx = o.x - 8;
+        if (P.x >= o.x + 8 && nx < o.x + 8) nx = o.x + 8;
+      }
+      P.x = Math.max(12, Math.min(L.width - 12, nx));
+      P.walkT += dt * (P.running ? 14 : 8);
+      P.stepT -= dt;
+      if (P.stepT <= 0) { P.stepT = P.running ? 0.2 : 0.42; thud(P.running ? 0.3 : 0.07); }
+      if (P.running && Math.abs(E.x - P.x) < 150 && E.state !== 'chase') { E.state = 'investigate'; E.tx = P.x; E.wait = 0; }
+    }
+    if (actPressed && !P.search) {
+      const o = nearObj();
+      if (o) {
+        if (o.t === 'closet') {
+          P.hidden = o; P.x = o.x; tone(120, 0.1, 'square', 0.05);
+          if (E.state === 'chase') {
+            if (Math.abs(E.x - P.x) < (L.dark ? 85 : 115)) { E.sawHide = true; E.tx = o.x; }
+            else { E.state = 'investigate'; E.tx = E.lastKnown; E.wait = 0; }
+          }
+        } else if (o.t === 'drawer') { P.search = o; P.searchT = 0; }
+        else if (o.t === 'clip') { P.x = o.to + (o.to > o.x ? 14 : -14); G.glitch = 0.3; tone(900, 0.15, 'sawtooth', 0.06, 120); }
+        else if (o.t === 'gate') {
+          if (L.keys > 0) { L.gateOpen = true; tone(300, 0.2, 'square', 0.07, 500); say('GATE UNLOCKED'); }
+          else { say('LOCKED. FIND A KEY, OR FIND A BUG.'); tone(110, 0.15, 'square', 0.06); }
+        } else if (o.t === 'exit') {
+          if (L.keys >= L.need) {
+            tone(520, 0.12, 'square', 0.08); setTimeout(() => tone(780, 0.25, 'square', 0.08), 110);
+            if (G.level + 1 < LEVELS.length) loadLevel(G.level + 1);
+            else { G.mode = 'ending'; G.endI = 0; G.endT = 0; pad.classList.add('off'); setStatic(0.05); }
+            return;
+          } else { say('LOCKED. NEED ' + (L.need - L.keys) + ' MORE.'); tone(110, 0.15, 'square', 0.06); }
+        }
+      }
+    }
+    /* corrupted floor */
+    for (const o of L.objs) if (o.t === 'corrupt') {
+      const ph = (G.t + o.phase) % o.period;
+      if (ph > o.period * 0.55 && P.x > o.x && P.x < o.x + o.w) { caught('DELETED'); return; }
+    }
+  }
+
+  /* --- the developer --- */
+  const sees = enemySees();
+  let spd = es.speed, target = null;
+  if (sees) { E.state = 'chase'; E.lost = 0; E.lastKnown = P.x; E.sawHide = false; }
+  if (E.state === 'chase') {
+    spd = es.chase + (L.alarm ? 4 : 0);
+    if (E.sawHide) { target = E.tx; if (Math.abs(E.x - E.tx) < 6) { caught('HE SAW YOU HIDE'); return; } }
+    else if (P.hidden) { E.state = 'investigate'; E.tx = E.lastKnown; E.wait = 0; }
+    else {
+      target = P.x;
+      if (!sees) { E.lost += dt; if (E.lost > (L.alarm ? 6 : 2) ) { E.state = 'investigate'; E.tx = E.lastKnown; E.wait = 0; } }
+      if (Math.abs(E.x - P.x) < 9) { caught(); return; }
+    }
+  }
+  if (E.state === 'investigate') {
+    spd = es.speed + 14;
+    if (Math.abs(E.x - E.tx) > 4) target = E.tx;
+    else { E.wait += dt; if (((E.wait * 1.6) | 0) % 2) E.face = -E.face * 1 || 1; if (E.wait > 2.4) { E.state = 'patrol'; E.wait = 0; } }
+  }
+  if (E.state === 'patrol') {
+    if (E.wait > 0) E.wait -= dt;
+    else {
+      target = E.dir > 0 ? es.b : es.a;
+      if (Math.abs(E.x - target) < 3) { E.dir = -E.dir; E.wait = 1.2; target = null; }
+    }
+  }
+  if (target !== null && Math.abs(target - E.x) > 1) {
+    E.face = Math.sign(target - E.x);
+    E.x += E.face * spd * dt; E.walkT += dt * spd * 0.12;
+  }
+  if (E.state === 'investigate' && target === null) E.face = (Math.floor(E.wait * 1.6) % 2) ? 1 : -1;
+
+  /* heartbeat + ambient static get louder when he is close */
+  const d = Math.abs(E.x - P.x);
+  G.near = Math.max(0, 1 - d / 170);
+  setStatic(0.012 + G.near * 0.05);
+  G.beatT = (G.beatT || 0) - dt;
+  if (G.near > 0.15 && G.beatT <= 0) { G.beatT = 1.0 - G.near * 0.62; tone(55, 0.12, 'sine', 0.12 + G.near * 0.2); }
+
+  if (G.msgT > 0) G.msgT -= dt;
+}
+
+/* ============================================================
+   DRAW: world
+   ============================================================ */
+function R(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
+
+function drawBackground(camX) {
+  const lvl = G.level;
+  /* wall */
+  R(0, 0, VW, FLOOR, lvl === 0 ? '#2a1a40' : lvl === 1 ? '#1f1830' : '#0c1410');
+  if (lvl === 0) {
+    for (let x = -(camX % 16); x < VW; x += 16) R(x, 0, 1, FLOOR, '#33204c');
+    R(0, 108, VW, 3, '#1a1028');
+  } else if (lvl === 1) {
+    /* missing-texture checkerboard patches */
+    for (let wx = Math.floor(camX / 160) * 160; wx < camX + VW; wx += 160) {
+      const sx = wx - camX + 40;
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) R(sx + i * 10, 30 + j * 10, 10, 10, (i + j) % 2 ? '#c400c4' : '#111');
+    }
+    for (let wx = Math.floor(camX / 230) * 230; wx < camX + VW + 230; wx += 230) text('ERROR: texture not found', wx - camX + 110, 22, 10, '#ff4d6d');
+  } else {
+    /* scrolling source code */
+    ctx.globalAlpha = 0.5;
+    const code = ['if(player.review<5){', '  hunt(player);', '}', 'while(true){ scare(); }', '// TODO fix walls', 'player.escape=false;', 'brain.upload(tom);', 'return never;'];
+    for (let r = 0; r < 12; r++) {
+      const off = (camX * 0.5 + r * 53) % 200;
+      for (let k = -1; k < 3; k++) text(code[(r + k + 8) % 8], k * 200 - off + 20, 12 + r * 11, 10, '#1f8a4a');
+    }
+    ctx.globalAlpha = 1;
+  }
+  /* fake doors and smiley smears along the hall */
+  for (let wx = Math.floor(camX / 220) * 220 - 220; wx < camX + VW + 220; wx += 220) {
+    const sx = wx - camX + 95;
+    if (lvl === 0) {
+      R(sx, 92, 26, 58, '#22130e'); R(sx + 2, 94, 22, 56, '#3a2116'); R(sx + 19, 122, 2, 3, '#b08a2a');
+      /* smear */
+      const mx = sx + 60;
+      R(mx, 60, 3, 6, '#8a1020'); R(mx + 12, 60, 3, 6, '#8a1020'); R(mx - 3, 72, 3, 3, '#8a1020'); R(mx, 75, 15, 3, '#8a1020'); R(mx + 15, 72, 3, 3, '#8a1020'); R(mx + 4, 78, 2, 9, '#8a1020');
+    }
+  }
+  /* floor */
+  R(0, FLOOR, VW, VH - FLOOR, lvl === 2 ? '#07100b' : '#3a0f1c');
+  R(0, FLOOR, VW, 2, lvl === 2 ? '#1f8a4a' : '#5a1a2c');
+  for (let x = -(camX % 24); x < VW; x += 24) R(x, FLOOR + 2, 1, VH - FLOOR, 'rgba(0,0,0,.25)');
+}
+
+const tomImg = new Image(); tomImg.src = 'tom.png';
+const TOM_CYCLE = [1, 2, 3, 5];
+function drawTom(sx, face, walkT, moving) {
+  /* the player's own sprite sheet: 6 cells of 96x80, facing right */
+  if (tomImg.complete && tomImg.naturalWidth) {
+    const f = P.search ? 4 : moving ? TOM_CYCLE[Math.floor(walkT / 1.6) % 4] : 0;
+    ctx.save(); ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(sx), FLOOR + 1); if (face < 0) ctx.scale(-1, 1);
+    ctx.drawImage(tomImg, f * 96, 0, 96, 80, -24, -40, 48, 40);
+    ctx.restore(); return;
+  }
+  const y = FLOOR, bob = moving ? Math.round(Math.abs(Math.sin(walkT)) * 1) : 0;
+  const l = moving ? Math.round(Math.sin(walkT) * 3) : 0;
+  R(sx - 4 + l, y - 8, 3, 8, '#2a2a4a'); R(sx + 1 - l, y - 8, 3, 8, '#2a2a4a');          /* legs */
+  R(sx - 5, y - 19 - bob, 10, 12, '#c0303a');                                              /* shirt */
+  R(sx - 7 + (face > 0 ? 0 : 12), y - 18 - bob, 2, 8, '#e8b89a');                          /* back arm */
+  R(sx - 4, y - 27 - bob, 8, 8, '#f0c8a8');                                                /* face */
+  R(sx - 5, y - 30 - bob, 10, 5, '#8a5a2a'); R(sx - 5 + (face > 0 ? 0 : 8), y - 27 - bob, 2, 4, '#8a5a2a'); /* hair */
+  R(sx + (face > 0 ? 1 : -3), y - 24 - bob, 2, 2, '#1a1a2a');                              /* eye */
+  R(sx + (face > 0 ? 0 : -2), y - 21 - bob, 2, 1, '#5a2020');                              /* mouth */
+}
+function drawDev(sx, face, walkT, chasing) {
+  const y = FLOOR, l = Math.round(Math.sin(walkT) * 3);
+  R(sx - 5 + l, y - 12, 4, 12, '#050308'); R(sx + 1 - l, y - 12, 4, 12, '#050308');
+  R(sx - 8, y - 34, 16, 24, '#0c0812'); R(sx - 10, y - 32, 3, 16, '#0c0812'); R(sx + 7, y - 32, 3, 16, '#0c0812');
+  R(sx - 5, y - 43, 10, 10, '#1a1016');
+  /* curly hair */
+  R(sx - 8, y - 48, 16, 7, '#050308'); R(sx - 9, y - 45, 3, 6, '#050308'); R(sx + 6, y - 45, 3, 6, '#050308'); R(sx - 5, y - 50, 4, 3, '#050308'); R(sx + 2, y - 50, 4, 3, '#050308');
+  const c = chasing ? '#ff2a3a' : '#f4f0e0', ex = face > 0 ? 1 : -1;
+  R(sx - 3 + ex, y - 41, 2, 2, c); R(sx + 1 + ex, y - 41, 2, 2, c);
+  R(sx - 3, y - 37, 7, 2, '#f4f0e0'); R(sx - 3, y - 37, 1, 1, '#1a1016'); R(sx - 1, y - 37, 1, 2, '#1a1016'); R(sx + 1, y - 37, 1, 2, '#1a1016'); /* grin */
+}
+function drawObj(o, sx) {
+  const y = FLOOR, t = G.t;
+  if (o.t === 'closet') {
+    R(sx - 14, y - 48, 28, 48, '#1c110c'); R(sx - 12, y - 46, 11, 44, '#3a2416'); R(sx + 1, y - 46, 11, 44, '#3a2416');
+    for (let i = 0; i < 4; i++) { R(sx - 10, y - 42 + i * 4, 7, 1, '#1c110c'); R(sx + 3, y - 42 + i * 4, 7, 1, '#1c110c'); }
+    R(sx - 3, y - 24, 2, 3, '#b08a2a'); R(sx + 1, y - 24, 2, 3, '#b08a2a');
+    if (P.hidden === o) { R(sx - 8, y - 39, 2, 2, '#fff'); R(sx - 4, y - 39, 2, 2, '#fff'); }
+  } else if (o.t === 'drawer') {
+    R(sx - 12, y - 18, 24, 18, '#241610'); R(sx - 10, y - 16, 20, 6, o.done ? '#0a0605' : '#4a2e1c'); R(sx - 10, y - 8, 20, 6, '#4a2e1c');
+    if (!o.done) R(sx - 2, y - 14, 4, 2, '#b08a2a'); else R(sx - 11, y - 12, 22, 3, '#4a2e1c');
+    R(sx - 2, y - 6, 4, 2, '#b08a2a');
+  } else if (o.t === 'exit') {
+    const open = L.keys >= L.need;
+    R(sx - 14, y - 54, 28, 54, '#0c0812'); R(sx - 12, y - 52, 24, 52, open ? '#14301e' : '#2a1014');
+    R(sx + 6, y - 28, 3, 4, '#b08a2a');
+    R(sx - 16, y - 66, 32, 10, '#0c0812');
+    text(L.code ? 'UNINSTALL' : 'EXIT', sx, y - 58, 9, open ? '#4dff8a' : '#ff4d6d', 'center');
+  } else if (o.t === 'gate') {
+    if (!L.gateOpen) { for (let i = -6; i <= 6; i += 4) R(sx + i, 0, 2, y, '#6a6a7a'); R(sx - 8, y - 70, 16, 3, '#6a6a7a'); R(sx - 3, y - 40, 6, 8, '#b08a2a'); }
+    else { R(sx - 8, 0, 2, y, '#3a3a4a'); R(sx + 6, 0, 2, y, '#3a3a4a'); }
+  } else if (o.t === 'clip') {
+    for (let j = 0; j < 15; j++) for (let i = 0; i < 2; i++) {
+      if (Math.random() < 0.15) continue;
+      R(sx - 6 + i * 6 + (Math.random() < 0.1 ? 3 : 0), j * 10, 6, 10, (i + j + (t * 6 | 0)) % 2 ? '#c400c4' : '#00e0a0');
+    }
+  } else if (o.t === 'corrupt') {
+    const ph = (t + o.phase) % o.period, warn = ph > o.period * 0.35, on = ph > o.period * 0.55;
+    R(sx, y, o.w, 3, on ? '#ff2a3a' : warn && ((t * 10 | 0) % 2) ? '#ff2a3a' : '#5a1a2c');
+    if (on) for (let i = 0; i < o.w; i += 2) { const h = 10 + Math.random() * 50; R(sx + i, y - h, 2, h, Math.random() < 0.5 ? 'rgba(255,42,58,.8)' : 'rgba(255,255,255,.5)'); }
+  } else if (o.t === 'note') {
+    R(sx - 6, y - 62, 12, 14, '#d8d0b8'); R(sx - 4, y - 59, 8, 1, '#4a4038'); R(sx - 4, y - 56, 8, 1, '#4a4038'); R(sx - 4, y - 53, 5, 1, '#4a4038');
+  }
+}
+
+function drawPlay() {
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  const camX = Math.max(0, Math.min(L.width - VW, P.x - VW / 2));
+  drawBackground(camX);
+  let nearNote = null;
+  for (const o of L.objs) {
+    const sx = o.x - camX;
+    if (sx > -60 && sx < VW + 60) drawObj(o, sx);
+    if (o.t === 'note' && Math.abs(o.x - P.x) < 34) nearNote = o;
+  }
+  if (!P.hidden) drawTom(P.x - camX, P.face, P.walkT, P.moving);
+  const esx = E.x - camX;
+  if (esx > -30 && esx < VW + 30) drawDev(esx, E.face, E.walkT, E.state === 'chase');
+
+  /* darkness around the player */
+  if (L.dark) {
+    const g = ctx.createRadialGradient(P.x - camX, FLOOR - 20, 30, P.x - camX, FLOOR - 20, 125);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.93)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+    /* his eyes always show in the dark */
+    if (esx > -10 && esx < VW + 10) { const c = E.state === 'chase' ? '#ff2a3a' : '#f4f0e0'; R(esx - 3, FLOOR - 41, 2, 2, c); R(esx + 2, FLOOR - 41, 2, 2, c); }
+  }
+  if (L.alarm) { ctx.fillStyle = 'rgba(255,0,30,' + (0.08 + 0.06 * Math.sin(G.t * 8)) + ')'; ctx.fillRect(0, 0, VW, VH); }
+
+  /* prompt above the player */
+  if (P.search) {
+    R(P.x - camX - 14, FLOOR - 42, 28, 4, '#000'); R(P.x - camX - 13, FLOOR - 41, 26 * Math.min(1, P.searchT / 1.1), 2, '#ffd84d');
+  } else if (P.hidden) text('ACT: COME OUT', P.x - camX, FLOOR - 54, 10, '#cfc6e0', 'center');
+  else { const o = nearObj(); if (o) text('ACT: ' + actLabel(o), Math.max(50, Math.min(VW - 50, P.x - camX)), FLOOR - 36, 10, '#ffd84d', 'center'); }
+
+  /* HUD */
+  text(L.name, 6, 12, 11, '#e8e0f0');
+  text((L.code ? 'CODE ' : 'KEYS ') + L.keys + '/' + L.need, VW - 6, 12, 11, '#ffd84d', 'right');
+  if (E.state === 'chase') text('! HE SEES YOU !', VW / 2, 12, 11, '#ff4d6d', 'center');
+  else if (E.state === 'investigate') text('? he heard something', VW / 2, 12, 11, '#ffb04d', 'center');
+  else if (P.hidden) text('hidden', VW / 2, 12, 11, '#7dd0a0', 'center');
+
+  /* caption strip */
+  const cap = G.msgT > 0 ? G.msg : nearNote ? nearNote.text : '';
+  if (cap) { ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(0, VH - 26, VW, 26); wrapText(cap, VW / 2, VH - 15, VW - 16, 11, G.msgT > 0 ? '#ffd84d' : '#e8e0f0', 10); }
+
+  /* post effects */
+  drawStatic(0.05 + (G.near || 0) * 0.16);
+  if (G.glitch > 0 || E.state === 'chase') glitchBars(G.glitch > 0 ? 6 : 2);
+  scanlines();
+}
+
+/* ============================================================
+   DRAW: screens
+   ============================================================ */
+function drawContain(img) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 640, 360);
+  if (!img.complete || !img.naturalWidth) return;
+  const s = Math.min(640 / img.naturalWidth, 360 / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(img, (640 - w) / 2, (360 - h) / 2, w, h);
+}
+/* The title picture is the real main menu. Button areas as fractions of the picture. */
+const MENU = [['play', 0.61, 0.69], ['settings', 0.69, 0.77], ['credits', 0.77, 0.85], ['quit', 0.85, 0.93]];
+function drawMenu() {
+  drawContain(imgs[0]);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (G.flashT > 0 && G.flash >= 0) { const m = MENU[G.flash]; ctx.fillStyle = 'rgba(255,60,80,.45)'; ctx.fillRect(640 * 0.36, 360 * m[1], 640 * 0.28, 360 * (m[2] - m[1])); }
+  if (G.resume) { ctx.setTransform(2, 0, 0, 2, 0, 0); text('PLAY continues at level ' + (G.level + 1), VW / 2, 176, 10, '#cfc6e0', 'center'); }
+  drawStatic(0.07);
+}
+function panel(title) {
+  drawContain(imgs[0]);
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.fillStyle = 'rgba(4,2,8,.88)'; ctx.fillRect(0, 0, VW, VH);
+  text(title, VW / 2, 40, 30, '#f4f0f0', 'center');
+}
+function drawSettings() {
+  panel('SETTINGS');
+  text('SOUND:  ' + (SET.sound ? 'ON' : 'OFF'), VW / 2, 80, 18, SET.sound ? '#4dff8a' : '#ff4d6d', 'center');
+  text('STATIC:  ' + (SET.staticHigh ? 'HIGH' : 'LOW'), VW / 2, 106, 18, '#ffd84d', 'center');
+  text('tap a line to change it', VW / 2, 124, 10, '#8a80a0', 'center');
+  R(VW / 2 - 40, 134, 80, 20, '#7a1830'); text('BACK', VW / 2, 149, 18, '#f4f0f0', 'center');
+  drawStatic(0.1); scanlines();
+}
+function drawCredits() {
+  panel('CREDITS');
+  const rows = [['STORY, PICTURES, SOUND', 'NOVA KRUSEMARK'], ['PIXELTOM SPRITES', 'NOVA KRUSEMARK'], ['CODE, LEVELS, THE DEVELOPER', 'NOVA KRUSEMARK'], ['1-STAR REVIEW', 'PIXELTOM']];
+  rows.forEach((r, i) => { text(r[0], VW / 2, 62 + i * 24, 10, '#ff4d6d', 'center'); text(r[1], VW / 2, 73 + i * 24, 14, '#f4f0f0', 'center'); });
+  if ((G.t * 2 | 0) % 2) text('TAP TO GO BACK', VW / 2, 168, 11, '#8a80a0', 'center');
+  drawStatic(0.1); scanlines();
+}
+function drawQuit() {
+  ctx.setTransform(2, 0, 0, 2, 0, 0); R(0, 0, VW, VH, '#000');
+  if (G.t < 0.5) { const h = Math.max(1, 90 * (1 - G.t * 2)); R(0, 90 - h, VW, h * 2, '#e8e0f0'); }   /* TV switching off */
+  else { R(VW / 2 - 1, 89, 2, 2, G.t < 1 ? '#fff' : '#222'); if (G.t > 1.2) { text('GAME CLOSED', VW / 2, 84, 20, '#55506a', 'center'); text('tap to turn it back on', VW / 2, 110, 11, '#3a3450', 'center'); } }
+}
+function drawIntro() {
+  drawContain(imgs[G.slide]);
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  const cap = SLIDES[G.slide][1], shown = cap.slice(0, Math.floor(G.slideT * 32));
+  ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(0, VH - 30, VW, 30);
+  wrapText(shown, VW / 2, VH - 18, VW - 20, 12, '#f4f0f0', 11);
+  text('SKIP >>', VW - 6, 12, 11, 'rgba(255,255,255,.6)', 'right');
+  if (G.slideT * 32 > cap.length + 10 && (G.t * 2 | 0) % 2) text('TAP >', VW - 6, VH - 34, 11, '#ffd84d', 'right');
+  /* very staticky at the start, then it clears */
+  const base = Math.max(0.14, 0.95 - G.introT * 0.27);
+  drawStatic(Math.max(base, G.burst));
+  if (G.introT < 3.5 || G.burst > 0.2) glitchBars(G.introT < 2 ? 8 : 3);
+  scanlines();
+}
+function drawCard() {
+  ctx.setTransform(2, 0, 0, 2, 0, 0); R(0, 0, VW, VH, '#000');
+  text(L.name, VW / 2, 78, 34, '#f4f0f0', 'center');
+  text(L.sub, VW / 2, 98, 14, '#ff4d6d', 'center');
+  text(L.code ? 'find ' + L.need + ' code fragments' : 'find ' + L.need + (L.need > 1 ? ' keys' : ' key') + ' and reach the exit', VW / 2, 122, 12, '#8a80a0', 'center');
+  drawStatic(0.12); if (G.cardT < 0.4) glitchBars(6); scanlines();
+}
+function drawCaught() {
+  drawPlay();
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.fillStyle = 'rgba(0,0,0,' + Math.min(0.8, G.t * 1.6) + ')'; ctx.fillRect(0, 0, VW, VH);
+  if (G.t < 0.7 && G.why !== 'DELETED') {
+    /* his grin, close up */
+    R(VW / 2 - 60, 40, 120, 100, '#0a0608');
+    R(VW / 2 - 34, 66, 14, 14, '#ff2a3a'); R(VW / 2 + 20, 66, 14, 14, '#ff2a3a');
+    R(VW / 2 - 40, 104, 80, 14, '#f4f0e0'); for (let i = -30; i < 40; i += 10) R(VW / 2 + i, 104, 2, 14, '#0a0608');
+  }
+  drawStatic(G.t < 0.7 ? 0.6 : 0.2); glitchBars(G.t < 0.7 ? 10 : 2);
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  if (G.t > 0.7) {
+    text(G.why, VW / 2, 84, 30, '#ff4d6d', 'center');
+    if ((G.t * 2 | 0) % 2) text('TAP TO TRY AGAIN', VW / 2, 110, 14, '#f4f0f0', 'center');
+  }
+  scanlines();
+}
+function drawStars(x, y, n) {
+  for (let i = 0; i < 5; i++) text('★', x + i * 22, y, 26, i < n ? '#ffd84d' : '#55506a');
+}
+function drawEnding() {
+  ctx.setTransform(2, 0, 0, 2, 0, 0); R(0, 0, VW, VH, '#06040a');
+  const last = G.endI === ENDING.length - 1;
+  if (last) {
+    R(30, 40, VW - 60, 84, '#0e0c14'); R(30, 40, VW - 60, 1, '#3a3450'); R(30, 123, VW - 60, 1, '#3a3450');
+    text('PixelTom', 42, 60, 16, '#e8e0f0'); text('Reviewed: from inside your PC', 42, 72, 10, '#8a80a0');
+    drawStars(42, 96, 1);
+    text('still bad.', 42, 114, 16, '#f4f0f0');
+    text(ENDING[G.endI], VW / 2, 26, 13, '#cfc6e0', 'center');
+    if (G.endT > 1.5) { text('THE END', VW / 2, 146, 22, '#ff4d6d', 'center'); if ((G.t * 2 | 0) % 2) text('TAP TO PLAY AGAIN', VW / 2, 164, 12, '#f4f0f0', 'center'); }
+  } else {
+    wrapText(ENDING[G.endI].slice(0, Math.floor(G.endT * 30)), VW / 2, 86, VW - 50, 16, '#f4f0f0', 15);
+    if (G.endT > 1.5 && (G.t * 2 | 0) % 2) text('TAP', VW / 2, 150, 12, '#8a80a0', 'center');
+  }
+  drawStatic(0.08); if (G.endT < 0.3) glitchBars(6); scanlines();
+}
+
+/* ============================================================
+   MAIN LOOP
+   ============================================================ */
+let lastT = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000 || 0); lastT = now;
+  G.t += dt;
+  if (G.glitch > 0) G.glitch -= dt;
+  if (G.flashT > 0) G.flashT -= dt;
+  if (G.mode === 'menu') drawMenu();
+  else if (G.mode === 'settings') drawSettings();
+  else if (G.mode === 'credits') drawCredits();
+  else if (G.mode === 'quit') drawQuit();
+  else if (G.mode === 'intro') {
+    G.introT += dt; G.slideT += dt; if (G.burst > 0) G.burst -= dt * 2.2;
+    setStatic(Math.max(0.02, 0.2 - G.introT * 0.05, G.burst * 0.2));
+    if (G.mode === 'intro') drawIntro();
+  } else if (G.mode === 'card') {
+    G.cardT += dt; drawCard();
+    if (G.cardT > 2.4) { G.mode = 'play'; G.t = 0; pad.classList.remove('off'); }
+  } else if (G.mode === 'play') { updatePlay(dt); if (G.mode === 'play') drawPlay(); }
+  else if (G.mode === 'caught') drawCaught();
+  else if (G.mode === 'ending') { G.endT += dt; drawEnding(); }
+  actPressed = false;
+  requestAnimationFrame(frame);
+}
+function nextSlide() {
+  if (G.slide + 1 < SLIDES.length) { G.slide++; G.slideT = 0; G.burst = 0.7; }
+  else endIntro();
+}
+function endIntro() {
+  /* fade the intro sound out, then start level 1 */
+  let v = introSnd.volume;
+  const iv = setInterval(() => { v -= 0.1; if (v <= 0) { introSnd.pause(); clearInterval(iv); } else introSnd.volume = v; }, 60);
+  loadLevel(0);
+}
+
+/* ---------- input ---------- */
+function tap(x, y) {
+  initAudio(); if (AC && AC.state === 'suspended') AC.resume();
+  if (G.mode === 'menu') {
+    if (x < 0.34 || x > 0.66) return;
+    const i = MENU.findIndex(m => y >= m[1] && y < m[2]); if (i < 0) return;
+    G.flash = i; G.flashT = 0.2; tone(440, 0.07, 'square', 0.06);
+    const what = MENU[i][0];
+    if (what === 'play') {
+      if (G.resume) { loadLevel(G.level); return; }
+      G.mode = 'intro'; G.slide = 1; G.slideT = 0; G.introT = 0; G.burst = 0;
+      introSnd.volume = 1; introSnd.currentTime = 0; const p = introSnd.play(); if (p && p.catch) p.catch(() => {});
+    } else { G.mode = what; G.t = 0; if (what === 'quit') { setStatic(0); tone(300, 0.4, 'sine', 0.1, 40); } }
+  } else if (G.mode === 'settings') {
+    if (y > 0.35 && y < 0.5) { SET.sound = !SET.sound; saveSet(); tone(660, 0.08, 'square', 0.06); }
+    else if (y >= 0.5 && y < 0.64) { SET.staticHigh = !SET.staticHigh; saveSet(); tone(520, 0.08, 'square', 0.06); }
+    else if (y > 0.72 && y < 0.88) { G.mode = 'menu'; }
+  } else if (G.mode === 'credits') { G.mode = 'menu'; }
+  else if (G.mode === 'quit') { if (G.t > 1.2) { G.mode = 'menu'; G.burst = 0; } }
+  else if (G.mode === 'intro') {
+    if (x > 0.8 && y < 0.15) endIntro(); else nextSlide();
+  }
+  else if (G.mode === 'card') { if (G.cardT > 0.4) G.cardT = 9; }
+  else if (G.mode === 'caught') { if (G.t > 0.9) loadLevel(G.level); }
+  else if (G.mode === 'ending') {
+    if (G.endI < ENDING.length - 1) { G.endI++; G.endT = 0; }
+    else if (G.endT > 1.5) { G.resume = false; G.mode = 'menu'; G.level = 0; setStatic(0); }
+  }
+}
+cv.addEventListener('pointerdown', e => { const r = cv.getBoundingClientRect(); tap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); e.preventDefault(); });
+pad.querySelectorAll('button').forEach(b => {
+  const k = b.dataset.k;
+  const down = e => { e.preventDefault(); if (!keys[k] && k === 'act') actPressed = true; keys[k] = true; b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (_) {} };
+  const up = e => { e.preventDefault(); keys[k] = false; b.classList.remove('on'); };
+  b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+const KEYMAP = { ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right', Shift: 'run', ' ': 'act', e: 'act', E: 'act', Enter: 'act' };
+addEventListener('keydown', e => {
+  const k = KEYMAP[e.key]; if (!k) return; e.preventDefault();
+  if (k === 'act' && !e.repeat) { if (G.mode === 'play') actPressed = true; else tap(0.5, G.mode === 'menu' ? 0.65 : G.mode === 'settings' ? 0.8 : 0.5); }
+  keys[k] = true;
+});
+addEventListener('keyup', e => { const k = KEYMAP[e.key]; if (k) keys[k] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+/* ---------- keep the level across page reloads ---------- */
+function start(d) {
+  if (d && d.level > 0 && d.level < LEVELS.length) { G.level = d.level; G.resume = true; }
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.snapshot(() => ({ level: ['menu', 'settings', 'credits', 'quit', 'intro', 'ending'].includes(G.mode) ? 0 : G.level }));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
