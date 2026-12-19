@@ -130,6 +130,17 @@ body {
   50% { transform: translateY(-10px); }
 }
 
+/* Cover picture instead of an emoji: fills the top of the card edge to edge */
+.card-cover {
+  display: block;
+  width: calc(100% + 60px);
+  margin: -40px -30px 20px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  position: relative;
+  z-index: 1;
+}
+
 .card-title {
   font-size: 1.5rem;
   font-weight: 700;
@@ -223,5 +234,10 @@ body {
 
   .card-emoji {
     font-size: 3rem;
+  }
+
+  .card-cover {
+    width: calc(100% + 40px);
+    margin: -30px -20px 16px;
   }
 }
